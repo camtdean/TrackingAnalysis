@@ -41,6 +41,8 @@
 
 #include <nnscalemap/nnscalemap.h>
 
+#include <dedxstab/DedxStabilizer.h>
+
 #include <stdio.h>
 
 R__LOAD_LIBRARY(libfun4all.so)
@@ -50,6 +52,7 @@ R__LOAD_LIBRARY(libcdbobjects.so)
 R__LOAD_LIBRARY(libPHGarfield.so)
 R__LOAD_LIBRARY(libtpctrackreco.so)
 R__LOAD_LIBRARY(libNNScaleMap.so)
+R__LOAD_LIBRARY(libdedxstab.so)
 
 bool IsListFile = false;
 bool IsDstFile = false;
@@ -148,6 +151,7 @@ void Fun4All_HF(const int nEvents = 500,
   //get_dEdx_info = false;
   use_pid = true;
   pid_frac = 0.60;
+  std::string dedx_table_file = "/sphenix/user/cdean/software/analysis/dedxStabilizer/tables/dedxStabilizer_ana591_2026p007_v001_pp.root";
   lf_cuts_setMinMVTXhits = 1;
 
   auto se = Fun4AllServer::instance();
@@ -596,6 +600,17 @@ void Fun4All_HF(const int nEvents = 500,
     momScale->setOutputTrackMapName(momReweightTrackMap.c_str());
     momScale->setScaleCovariance(true);
     se->registerSubsystem(momScale);
+  }
+
+  if (use_stabilized_dedx)
+  {
+    const size_t runTag = dedx_table_file.find("%RUN%");
+    if (runTag != std::string::npos) dedx_table_file.replace(runTag, 5, std::to_string(runnumber));
+    std::cout << "dE/dx table: " << dedx_table_file << std::endl;
+    auto *dedxStab = new DedxStabilizer();
+    dedxStab->setTableFile(dedx_table_file);
+    dedxStab->setSegmentInputManager(inputDST2.empty() ? "InputManager" : "InputManager2");
+    se->registerSubsystem(dedxStab);
   }
 
   output_dir = outDir;
