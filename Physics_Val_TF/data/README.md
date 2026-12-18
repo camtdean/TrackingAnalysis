@@ -40,6 +40,16 @@ All the options are in ``getFiles.sh`` and all of them are optional: they overri
 ```
 ``./getFiles.sh --help`` lists everything. Any DST type can be used (``DST_TRKR_TRACKS``, ``DST_TRKR_SEED``, ``DST_TRKR_CLUSTER``, ``DST_COMBINED``, ...).
 
+- Two DST types in one job (e.g. dE/dx for PID)
+
+``DST_TRKR_TRACKS`` carries no clusters. For dE/dx (``use_pid``) or the detector info, read the matching ``DST_TRKR_SEED`` (pruned clusters) in the same job:
+```
+./getFiles.sh -t DST_TRKR_TRACKS --pair-type DST_TRKR_SEED 79516     # --pair-build-tag T if the second type has another build tag
+./submitCondorJobs.sh
+```
+The second type is matched to the first by segment (a segment missing from either is dropped, with a warning). Every job gets two lists: the lines of ``jobs/run<N>.txt`` become ``list1,list2``, the second lists are in ``<set>/sublists_<pair type>/``, and ``submitCondorJobs.sh`` queues them as ``dstList,dstList2``. Without ``--pair-type`` nothing changes.
+By hand: ``macro/runHFreco.sh tracks.list 1000 root/test/ 0 seed.list`` (the fifth argument), or ``Fun4All_HF(1000, "tracks.list", "root/test/", 0, false, "seed.list")``. The run, the segment and what is rerun (unpack/cluster/fit) follow the first list, so put the ``DST_TRKR_TRACKS`` list first. The macro stops if the two lists are not the same segments in the same order. The second list gets its own input manager (``InputManager2``).
+
 Where the files come from: by default the FileCatalog. ``--all-runs`` runs
 ```
 psql FileCatalog -c "select distinct(runnumber) from datasets where tag='<tag>' and dsttype='<type>'"

@@ -23,6 +23,12 @@
 # Raw-hit DSTs (DST_STREAMING_EVENT) need every detector stream of one segment in one job, so they
 # are searched for in the directories and are always one segment per sublist.
 #
+# Two DST types in one job (e.g. DST_TRKR_TRACKS plus DST_TRKR_SEED, which holds the clusters dE/dx needs):
+#   ./getFiles.sh -t DST_TRKR_TRACKS --pair-type DST_TRKR_SEED
+# The second type is matched to the first by segment number (a segment missing from either is dropped, with a
+# warning). Each job then gets two lists: the lines of fileLists/<set>/jobs/run<RUN>.txt are "list1,list2" and the
+# second lists are in fileLists/<set>/sublists_<pair type>/. submitCondorJobs.sh handles this by itself.
+#
 # Options (all optional, they override the block): ./getFiles.sh --help
 
 # run under bash even if started as "sh getFiles.sh"
@@ -54,6 +60,9 @@ Options:
   -b, --build-tag T      <anabuild>_<cdbtag>_<version>                (default: ${BUILD_TAG})
   -t, --dst-type T       DST_TRKR_TRACKS, DST_TRKR_SEED, DST_TRKR_CLUSTER, DST_COMBINED,
                          DST_CALOFITTING, DST_STREAMING_EVENT, ...    (default: ${DST_TYPE})
+  -p, --pair-type T      also list DSTs of a second type, matched to the first by segment, e.g. DST_TRKR_SEED
+                         next to DST_TRKR_TRACKS (the clusters dE/dx needs). Each job then gets two lists
+      --pair-build-tag T build tag of the second type                  (default: the build tag above)
       --run-type R       production run type                           (default: ${RUN_TYPE})
   -n, --per-job N        DSTs per sublist = per condor job             (default: ${PER_JOB})
   -r, --runs-file F      file of run numbers (whitespace separated, '#' starts a comment)
@@ -77,6 +86,7 @@ Examples:
   $(basename "$0") -n 50 -t DST_TRKR_SEED -b ana571_2026p002_v001 79514 79515 79516
   $(basename "$0") -t DST_STREAMING_EVENT -b new_nocdbtag_v001 79516
   $(basename "$0") --from-dirs 79516
+  $(basename "$0") -t DST_TRKR_TRACKS --pair-type DST_TRKR_SEED 79516
   $(basename "$0") -f my_files.txt
 EOF
 }
@@ -96,6 +106,8 @@ FROM_DIRS=false
 FULL_PATHS=false
 RUNS=()
 PER_JOB_SET=false
+PAIR_TYPE=""
+PAIR_TAG=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -104,6 +116,8 @@ while [[ $# -gt 0 ]]; do
     -t|--dst-type)       [[ $# -ge 2 ]] || die "$1 needs a value"; DST_TYPE=$2; shift 2 ;;
     --run-type)          [[ $# -ge 2 ]] || die "$1 needs a value"; RUN_TYPE=$2; shift 2 ;;
     -n|--per-job)        [[ $# -ge 2 ]] || die "$1 needs a value"; PER_JOB=$2; PER_JOB_SET=true; shift 2 ;;
+    -p|--pair-type)      [[ $# -ge 2 ]] || die "$1 needs a value"; PAIR_TYPE=$2; shift 2 ;;
+    --pair-build-tag)    [[ $# -ge 2 ]] || die "$1 needs a value"; PAIR_TAG=$2; shift 2 ;;
     -r|--runs-file)      [[ $# -ge 2 ]] || die "$1 needs a value"; RUNS_FILE=$2; shift 2 ;;
     -f|--from-list)      [[ $# -ge 2 ]] || die "$1 needs a value"; FROM_LIST=$2; shift 2 ;;
     --all-runs)          ALL_RUNS=true; shift ;;
@@ -147,6 +161,14 @@ fi
 
 STREAMING=false
 if [[ -z "${FROM_LIST}" && "${DST_TYPE}" == DST_STREAMING_EVENT* ]]; then STREAMING=true; fi
+if [[ -n "${PAIR_TYPE}" ]]; then
+  [[ -z "${FROM_LIST}" ]] || die "--pair-type does not work with --from-list: list the second type yourself and give it to runHFreco.sh"
+  ! ${STREAMING} || die "--pair-type does not apply to raw-hit DSTs"
+  [[ -n "${PAIR_TAG}" ]] || PAIR_TAG=${BUILD_TAG}
+  [[ "${PAIR_TYPE}" =~ ^[A-Za-z0-9_.-]+$ ]] || die "odd characters in the pair DST type '${PAIR_TYPE}'"
+  [[ "${PAIR_TAG}"  =~ ^[A-Za-z0-9_.-]+$ ]] || die "odd characters in the pair build tag '${PAIR_TAG}'"
+  [[ "${PAIR_TYPE}" != "${DST_TYPE}" || "${PAIR_TAG}" != "${BUILD_TAG}" ]] || die "--pair-type is the same as --dst-type"
+fi
 
 # where the file names come from
 if [[ -n "${FROM_LIST}" ]]; then SOURCE=list
@@ -179,7 +201,11 @@ RUNS_DIR=${OUT_DIR}/runs
 SUB_DIR=${OUT_DIR}/sublists
 JOBS_DIR=${OUT_DIR}/jobs
 mkdir -p "${RUNS_DIR}" "${SUB_DIR}" "${JOBS_DIR}"
+SUB2_DIR=""
+if [[ -n "${PAIR_TYPE}" ]]; then SUB2_DIR=${OUT_DIR}/sublists_${PAIR_TYPE}; mkdir -p "${SUB2_DIR}"; fi
 OUT_DIR_ABS=$(cd "${OUT_DIR}" && pwd)
+SUB2_ABS=""
+if [[ -n "${PAIR_TYPE}" ]]; then SUB2_ABS=${OUT_DIR_ABS}/sublists_${PAIR_TYPE}; fi
 OUT_ROOT_ABS=$(cd "${OUT_ROOT}" && pwd)
 JOBS_ABS=${OUT_DIR_ABS}/jobs
 
@@ -189,10 +215,10 @@ JOBS_ABS=${OUT_DIR_ABS}/jobs
 run8() { printf '%08d' "$((10#$1))"; }
 
 # directory holding the files of a run for one stream/type
-type_dir() {   # $1 = dst type or stream directory name, $2 = run
-  local lo hi d
+type_dir() {   # $1 = dst type or stream directory name, $2 = run, $3 = build tag (default: the main one)
+  local lo hi d tag=${3:-${BUILD_TAG}}
   lo=$(( 10#$2 / 100 * 100 )); hi=$(( lo + 100 ))
-  d=${PRODUCTION_DIR}/${SPECIES}/${RUN_TYPE}/${BUILD_TAG}/$1/$(printf 'run_%08d_%08d' "${lo}" "${hi}")
+  d=${PRODUCTION_DIR}/${SPECIES}/${RUN_TYPE}/${tag}/$1/$(printf 'run_%08d_%08d' "${lo}" "${hi}")
   [[ "${SPECIES}" == "run2pp" ]] && d=${d}/dst
   echo "${d}"
 }
@@ -230,18 +256,77 @@ N_RUNS_DONE=0
 DONE_RUNS=()     # runs written by this call: they, and only they, go in the top list
 N_JOBS_TOTAL=0
 
+# split a list into sublists of up to PER_JOB lines: $1 = list, $2 = directory, $3 = run number
+split_list() {
+  find "$2" -maxdepth 1 -name "run$3_*.list" -exec rm -f {} +      # rebuilt from scratch
+  awk -v n="${PER_JOB}" -v pre="$2/run$3_" '
+    (NR-1)%n==0 { if (f) close(f); f=sprintf("%s%04d.list", pre, c++) }
+    { print > f }' "$1"
+}
+
+# --pair-type: the DSTs of the second type for one run, one per line (names, or paths with --full-paths)
+fetch_pair() {   # $1 = run
+  local run=$1 r8 tmp f dir
+  r8=$(run8 "${run}")
+  if [[ "${SOURCE}" == dirs ]]; then
+    dir=$(type_dir "${PAIR_TYPE}" "${run}" "${PAIR_TAG}")
+    list_dir "${dir}" "${PAIR_TYPE}_${SPECIES}_${PAIR_TAG}-${r8}-*.root" | emit
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if ! ( cd "${tmp}" && CreateDstList.pl --run "$((10#${run}))" --tag "${PAIR_TAG}" "${PAIR_TYPE}" ) > "${tmp}/log" 2>&1; then
+    echo "WARNING: run ${run}: CreateDstList.pl failed for ${PAIR_TYPE}:" >&2; sed 's/^/    /' "${tmp}/log" >&2; rm -rf "${tmp}"; return 0
+  fi
+  f=$(find "${tmp}" -maxdepth 1 -name "*-${r8}.list" | head -n 1)
+  if [[ -n "${f}" && -s "${f}" ]]; then
+    tr -d '\r' < "${f}" | awk 'NF {print $1}' | awk -F/ '{print $NF}' | LC_ALL=C sort -u | { grep -F -- "_${SPECIES}_${PAIR_TAG}-" || true; }
+  fi
+  rm -rf "${tmp}"
+}
+
+# --pair-type: keep the segments that exist in both types. $1 = run, $2 = main list, $3 = work directory.
+# Writes $3/main and $3/pair: same length, same order, line k of one is the same segment as line k of the other.
+pair_up() {
+  local run=$1 list=$2 w=$3 nmain nkept
+  fetch_pair "${run}" | LC_ALL=C sort > "${w}/all" || true
+  if [[ ! -s "${w}/all" ]]; then
+    echo "WARNING: run ${run}: no ${PAIR_TYPE} files for ${SPECIES}/${PAIR_TAG}, skipping the run" >&2; return 1
+  fi
+  : > "${w}/main"; : > "${w}/pair"
+  awk -v mo="${w}/main" -v po="${w}/pair" '
+    function seg(s) { if (match(s, /-[0-9]+\.root$/)) return substr(s, RSTART+1, RLENGTH-6); return "" }
+    NR==FNR { k=seg($0); if (k!="") p[k]=$0; next }
+    { k=seg($0); if (k!="" && (k in p)) { print $0 > mo; print p[k] > po } }' "${w}/all" "${list}"
+  nmain=$(wc -l < "${list}" | tr -d ' '); nkept=$(wc -l < "${w}/main" | tr -d ' ')
+  if [[ "${nkept}" == "0" ]]; then
+    echo "WARNING: run ${run}: no segment has both ${DST_TYPE} and ${PAIR_TYPE}, skipping the run" >&2; return 1
+  fi
+  if [[ "${nkept}" != "${nmain}" ]]; then
+    echo "WARNING: run ${run}: $((nmain - nkept)) of ${nmain} ${DST_TYPE} file(s) have no ${PAIR_TYPE} for the same segment and are dropped" >&2
+  fi
+  return 0
+}
+
 # write the sublists of one run from its full list ($1 = run, $2 = list of names/paths)
 make_sublists() {
-  local run=$1 list=$2 r8 n
+  local run=$1 list=$2 r8 n nsub ptmp=""
   r8=$(run8 "${run}"); rn=$((10#${run}))
+  if [[ -n "${PAIR_TYPE}" ]]; then
+    ptmp=$(mktemp -d)
+    if ! pair_up "${run}" "${list}" "${ptmp}"; then rm -rf "${ptmp}"; return 1; fi
+    cp "${ptmp}/pair" "${RUNS_DIR}/run${rn}.pair.list"
+    split_list "${ptmp}/pair" "${SUB2_DIR}" "${rn}"
+    list=${ptmp}/main
+  fi
   n=$(wc -l < "${list}" | tr -d ' ')
-  find "${SUB_DIR}" -maxdepth 1 -name "run${rn}_*.list" -exec rm -f {} +      # rebuilt from scratch
-  awk -v n="${PER_JOB}" -v pre="${SUB_DIR}/run${rn}_" '
-    (NR-1)%n==0 { if (f) close(f); f=sprintf("%s%04d.list", pre, c++) }
-    { print > f }' "${list}"
-  local nsub
+  split_list "${list}" "${SUB_DIR}" "${rn}"
+  if [[ -n "${ptmp}" ]]; then rm -rf "${ptmp}"; fi
   nsub=$(find "${SUB_DIR}" -maxdepth 1 -name "run${rn}_*.list" | wc -l | tr -d ' ')
-  note "run ${run}: ${n} DST(s) -> ${nsub} sublist(s) of up to ${PER_JOB}"
+  if [[ -n "${PAIR_TYPE}" ]]; then
+    note "run ${run}: ${n} DST(s) of ${DST_TYPE} + ${PAIR_TYPE} -> ${nsub} sublist pair(s) of up to ${PER_JOB}"
+  else
+    note "run ${run}: ${n} DST(s) -> ${nsub} sublist(s) of up to ${PER_JOB}"
+  fi
   N_RUNS_DONE=$((N_RUNS_DONE + 1)); DONE_RUNS+=("${rn}")
   N_JOBS_TOTAL=$((N_JOBS_TOTAL + nsub))
 }
@@ -406,7 +491,13 @@ top=${OUT_ROOT_ABS}/inputDSTlists.txt
 : > "${top}.tmp"
 nruns=0; njobs=0
 for r in $(printf '%s\n' "${DONE_RUNS[@]}" | LC_ALL=C sort -un); do
-  find "${OUT_DIR_ABS}/sublists" -maxdepth 1 -name "run${r}_*.list" | LC_ALL=C sort > "${JOBS_ABS}/run${r}.txt.tmp"
+  if [[ -n "${PAIR_TYPE}" ]]; then
+    # "list1,list2": condor reads the two lists of a job from one line
+    find "${OUT_DIR_ABS}/sublists" -maxdepth 1 -name "run${r}_*.list" | LC_ALL=C sort \
+      | awk -F/ -v d="${SUB2_ABS}" '{print $0 "," d "/" $NF}' > "${JOBS_ABS}/run${r}.txt.tmp"
+  else
+    find "${OUT_DIR_ABS}/sublists" -maxdepth 1 -name "run${r}_*.list" | LC_ALL=C sort > "${JOBS_ABS}/run${r}.txt.tmp"
+  fi
   mv "${JOBS_ABS}/run${r}.txt.tmp" "${JOBS_ABS}/run${r}.txt"
   echo "${JOBS_ABS}/run${r}.txt" >> "${top}.tmp"
   nruns=$((nruns + 1)); njobs=$((njobs + $(wc -l < "${JOBS_ABS}/run${r}.txt")))
@@ -416,6 +507,7 @@ mv "${top}.tmp" "${top}"
 note ""
 note "Top list: ${top}"
 note "  ${nruns} run(s) = ${nruns} condor submission(s), ${njobs} job(s) in total"
+if [[ -n "${PAIR_TYPE}" ]]; then note "  every job gets two lists: ${DST_TYPE} and ${PAIR_TYPE} (a line of a jobs file is \"list1,list2\")"; fi
 if [[ "${top}" == "$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)/fileLists/inputDSTlists.txt" ]]; then
   note "Submit with:  ./submitCondorJobs.sh"
 else

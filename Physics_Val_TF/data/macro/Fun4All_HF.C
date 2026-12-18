@@ -107,11 +107,33 @@ std::string GetRunInfo(const std::string &filename)
   return "";
 }
 
+// The DST names of a list file (one per line) or of a single DST file
+std::vector<std::string> ReadDstNames(const std::string &input)
+{
+  std::vector<std::string> names;
+  if (input.find(".list") != std::string::npos)
+  {
+    std::ifstream ifs(input);
+    std::string filepath;
+    while (std::getline(ifs, filepath))
+    {
+      if (!filepath.empty() && filepath.back() == '\r') filepath.pop_back();
+      if (!filepath.empty()) names.push_back(filepath);
+    }
+  }
+  else if (input.find(".root") != std::string::npos)
+  {
+    names.push_back(input);
+  }
+  return names;
+}
+
 void Fun4All_HF(const int nEvents = 500,
                 const std::string inputDST = "DST_TRKR_TRACKS_run3pp_ana573_2026p003_v001-00079516-00000.root",
                 const std::string outDir = "./",
                 const int nSkip = 0,
-                const bool convertSeeds = false)
+                const bool convertSeeds = false,
+                const std::string inputDST2 = "")
 {
   using namespace KFPARTICLE;
 
@@ -224,6 +246,45 @@ void Fun4All_HF(const int nEvents = 500,
     auto *hitsin = new Fun4AllDstInputManager("InputManager");
     hitsin->fileopen(inputDST);
     se->registerInputManager(hitsin);
+  }
+
+  // Optional second input: DSTs of another type that hold the same events, e.g. DST_TRKR_SEED (the pruned
+  // clusters that dE/dx and the detector info need) next to DST_TRKR_TRACKS. It can be a .list or one .root file.
+  // It gets its own input manager and is matched to the first one by event number. The run, the segment and what
+  // is unpacked/clustered/fitted (CheckDstType) always follow the FIRST input, so give the DST_TRKR_TRACKS list first.
+  if (!inputDST2.empty())
+  {
+    const std::vector<std::string> dstFiles1 = ReadDstNames(inputDST);
+    const std::vector<std::string> dstFiles2 = ReadDstNames(inputDST2);
+    if (dstFiles2.empty())
+    {
+      std::cout << "Second input " << inputDST2 << " has no DSTs (it must be a .list or a .root file)! Exit" << std::endl;
+      gSystem->Exit(1);
+    }
+    // The two inputs must be the same segments in the same order, otherwise the event sync fails with a
+    // confusing message. (Raw-hit DSTs are one line per detector stream, so the check does not apply to them.)
+    if (!dstFiles1.empty() && dstFiles1[0].find("DST_STREAMING_EVENT") == std::string::npos)
+    {
+      bool paired = (dstFiles1.size() == dstFiles2.size());
+      for (size_t k = 0; paired && k < dstFiles1.size(); k++)
+      {
+        paired = (Fun4AllUtils::GetRunSegment(dstFiles1[k]) == Fun4AllUtils::GetRunSegment(dstFiles2[k]));
+      }
+      if (!paired)
+      {
+        std::cout << "The two inputs are not the same segments in the same order ("
+                  << dstFiles1.size() << " vs " << dstFiles2.size() << " DSTs)! Exit" << std::endl;
+        gSystem->Exit(1);
+      }
+    }
+    auto *in2 = new Fun4AllDstInputManager("InputManager2");
+    for (const auto &dstFile : dstFiles2)
+    {
+      std::cout << "Adding second-input DST with filepath: " << dstFile << std::endl;
+      in2->AddFile(dstFile);
+    }
+    se->registerInputManager(in2);
+    std::cout << "Second input: " << dstFiles2.size() << " DST file(s) from " << inputDST2 << std::endl;
   }
 
   rc->set_IntFlag("RUNNUMBER", runnumber);
