@@ -19,8 +19,8 @@ nSkip      = 0
 # Locations: the directory this file is in (submitCondorJobs.sh runs from there)
 submitDir  = $ENV(PWD)
 macroDir   = $(submitDir)/macro
-outDir     = $(submitDir)/root/
+outDir     = $(submitDir)/root_fastTest/
 #logDir     = $(submitDir)/log
 
 # The queue line is rewritten by submitCondorJobs.sh for each run: one job per sublist of the run
-Queue dstList from /gpfs/mnt/gpfs02/sphenix/user/cdean/software/TrackingAnalysis/Physics_Val_TF/data/fileLists/run3pp_ana581_2026p005_v001_DST_TRKR_TRACKS/jobs/run79516.txt
+Queue dstList from /gpfs/mnt/gpfs02/sphenix/user/cdean/software/TrackingAnalysis/Physics_Val_TF/data/fileLists/run3pp_ana591_2026p007_v001_DST_TRKR_TRACKS/jobs/run81609.txt

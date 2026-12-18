@@ -12,6 +12,8 @@ export USER="$(id -u -n)"
 export LOGNAME=${USER}
 export HOME=/sphenix/u/${LOGNAME}
 
+USE_LOCAL_INSTALL=true
+
 # Use the local install (your KFParticle changes live there).
 # Turn off with:  USE_LOCAL_INSTALL=false  in the environment.
 if [[ "${USE_LOCAL_INSTALL:-true}" == true ]]; then
@@ -47,7 +49,7 @@ if [[ $# -lt 1 ]]; then
 fi
 inDst=$1
 nEvents=${2:-0}
-outDir=${3:-${dataDir}/root}
+outDir=${3:-${dataDir}/root_test}
 nSkip=${4:-0}
 
 [[ "${nEvents}" =~ ^[0-9]+$ ]] || { echo "ERROR: nEvents '${nEvents}' is not a number"; exit 2; }

@@ -4,7 +4,7 @@
 #include <G4_Magnet.C>
 #include <G4_Mbd.C>
 #include <GlobalVariables.C>
-#include <KFParticle_selections.C>
+#include "KFParticle_selections.C"
 #include <Trkr_Clustering.C>
 #include <Trkr_LaserClustering.C>
 #include <Trkr_Reco.C>
@@ -114,6 +114,19 @@ void Fun4All_HF(const int nEvents = 500,
                 const bool convertSeeds = false)
 {
   using namespace KFPARTICLE;
+
+  run_pipi_reco = false;
+  run_ppi_reco = false;
+  run_Lambdapi_reco = false;
+  run_Kpipi_reco = false;
+  run_KKpi_reco = false;
+  run_Kpi_reco = true;
+  run_pKpi_reco = true;
+  doRescale = false;
+  //get_dEdx_info = false;
+  use_pid = true;
+  pid_frac = 0.60;
+  lf_cuts_setMinMVTXhits = 1;
 
   auto se = Fun4AllServer::instance();
   se->Verbosity(1);
@@ -448,7 +461,37 @@ void Fun4All_HF(const int nEvents = 500,
   {
     Tracking_Reco_SiTpcTrackMatching_run2pp("TRKR_CLUSTER_SEED");
     Tracking_Reco_TrackFit_run2pp("", "TRKR_CLUSTER_SEED");
-    Tracking_Reco_Vertex_run2pp("TRKR_CLUSTER_SEED");
+    //Tracking_Reco_Vertex_run2pp("TRKR_CLUSTER_SEED");
+    
+    auto *se = Fun4AllServer::instance();
+    int verbosity = std::max(Enable::VERBOSITY, Enable::TRACKING_VERBOSITY);
+
+    auto *finder = new PHSimpleVertexFinder;
+    finder->Verbosity(verbosity);
+    finder->setTrkrClusterContainerName("TRKR_CLUSTER_SEED");
+    // new cuts
+    finder->setDcaCut(0.05);
+    finder->setTrackPtCut(0.1);
+    finder->setBeamLineCut(1);
+    finder->setBeamSpotCutX(-0.2, 0.2);
+    finder->setBeamSpotCutY(-0.2, 0.2);
+    finder->setTrackQualityCut(500);
+    finder->setRequireMVTX(true);
+    finder->setRequireINTT(true);
+    finder->setNmvtxRequired(2);
+    finder->setNinttRequired(1);
+    finder->setOutlierPairCut(0.075);
+    finder->set_pp_mode(TRACKING::streaming_mode);
+    se->registerSubsystem(finder);
+
+    if (!G4TRACKING::convert_seeds_to_svtxtracks)
+    {
+      // Propagate track positions to the vertex position
+      auto *vtxProp = new PHActsVertexPropagator;
+      vtxProp->Verbosity(verbosity);
+      vtxProp->fieldMap(G4MAGNET::magfield_tracking);
+      se->registerSubsystem(vtxProp);
+    }
   }
 
   if (get_calo_info)
@@ -535,7 +578,7 @@ void Fun4All_HF(const int nEvents = 500,
   if (run_Lambdapi_reco) end_kfparticle(Lambdapi_output_reco_file, Lambdapi_output_dir);
   if (run_ee_reco) end_kfparticle(ee_output_reco_file, ee_output_dir);
 
-  delete se;
+  //delete se;
 
   std::cout << "Finished" << std::endl;
   gSystem->Exit(0);
