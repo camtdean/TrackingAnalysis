@@ -1,7 +1,7 @@
 Universe           = vanilla
 Notification       = Never
 Executable         = $(macroDir)/runHFreco.sh
-Arguments          = $(dstList) $(nEvents) $(outDir) $(nSkip) $(dstList2)
+Arguments          = $(dstList) $(nEvents) $(outDir) $(nSkip) $(dstList2) $(dstList3)
 Environment        = "MACRO_DIR=$(macroDir)"
 Initialdir         = $(submitDir)
 request_memory                 = 1800MB
@@ -13,8 +13,9 @@ job_lease_duration = 3600
 #Output             = $(logDir)/job-$(Cluster)-$(Process).out
 #Error              = $(logDir)/job-$(Cluster)-$(Process).err
 Log                = /tmp/job-HF-$(Cluster)-$(Process).log
-# second input list: stays empty unless the run was made with getFiles.sh --pair-type (submitCondorJobs.sh then queues two lists per job)
+# second and third input lists: stay empty unless the run was made with getFiles.sh --pair-type (submitCondorJobs.sh then queues them)
 dstList2   =
+dstList3   =
 nEvents    = 0
 nSkip      = 0
 
